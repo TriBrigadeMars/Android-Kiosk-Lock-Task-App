@@ -49,9 +49,14 @@ rm -rf dist/"$APP_NAME" build/"$APP_NAME" "$APP_NAME".spec 2>/dev/null || true
     --add-data "dist/build/CU-Denver-Equity-Kiosk.apk;." \
     kiosk-manager.py
 
-# Step 4: Cleanup
-echo "[4/4] Cleaning up..."
-rm -rf build/"$APP_NAME" "$APP_NAME".spec
+# Step 4: Verify frozen bundle resources without opening GUI or touching a device
+echo "[4/5] Verifying frozen executable bundle..."
+APK_SHA256=$("$PY" -c 'import hashlib, pathlib; print(hashlib.sha256(pathlib.Path("dist/build/CU-Denver-Equity-Kiosk.apk").read_bytes()).hexdigest())')
+dist/"$APP_NAME".exe --check-bundle --expected-apk-sha256 "$APK_SHA256" --report dist/windows-bundle-check.json
+
+# Step 5: Cleanup
+echo "[5/5] Cleaning up..."
+rm -rf build/"$APP_NAME" "$APP_NAME".spec dist/build/CU-Denver-Equity-Kiosk.apk
 
 echo ""
 echo "============================================"
