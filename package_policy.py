@@ -89,21 +89,25 @@ def _load_state(path: Path) -> dict:
         state = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise PackagePolicyError(f"Could not read package state: {exc}") from exc
-    if state.get("version") != STATE_VERSION or not isinstance(state.get("devices"), dict):
+    if (
+        not isinstance(state, dict)
+        or state.get("version") != STATE_VERSION
+        or not isinstance(state.get("devices"), dict)
+    ):
         raise PackagePolicyError("Package state has an unsupported format")
     return state
 
 
 def _save_state(path: Path, state: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     temporary_name = None
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
             "w", encoding="utf-8", dir=path.parent, delete=False
         ) as temporary:
+            temporary_name = temporary.name
             json.dump(state, temporary, indent=2, sort_keys=True)
             temporary.write("\n")
-            temporary_name = temporary.name
         os.replace(temporary_name, path)
     except OSError as exc:
         raise PackagePolicyError(f"Could not save package state: {exc}") from exc
@@ -158,24 +162,30 @@ def apply_package_policy(
         if package in disabled:
             continue
 
-        if package not in recorded:
+        added_now = package not in recorded
+        if added_now:
             recorded[package] = "enabled"
             _save_state(path, state)
 
-        adb_runner(f"shell pm disable-user --user 0 {package}")
         try:
+            adb_runner(f"shell pm disable-user --user 0 {package}")
             disabled = _disabled_packages(adb_runner)
-        except PackagePolicyError:
+        except (PackagePolicyError, RuntimeError, OSError):
             failures.append(package)
+            if added_now:
+                recorded.pop(package, None)
+                _remove_empty_device(state, device_id)
+                _save_state(path, state)
             continue
 
         if package in disabled:
             changed.append(package)
         else:
             failures.append(package)
-            recorded.pop(package, None)
-            _remove_empty_device(state, device_id)
-            _save_state(path, state)
+            if added_now:
+                recorded.pop(package, None)
+                _remove_empty_device(state, device_id)
+                _save_state(path, state)
 
     return PolicyResult(tuple(changed), tuple(failures))
 
@@ -202,10 +212,10 @@ def restore_package_policy(adb_runner, state_path, device_id: str) -> PolicyResu
             state_changed = True
             continue
 
-        adb_runner(f"shell pm enable --user 0 {package}")
         try:
+            adb_runner(f"shell pm enable --user 0 {package}")
             disabled = _disabled_packages(adb_runner)
-        except PackagePolicyError:
+        except (PackagePolicyError, RuntimeError, OSError):
             failures.append(package)
             continue
 
