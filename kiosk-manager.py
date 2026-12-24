@@ -284,7 +284,7 @@ class KioskManager:
         # status labels
         try:
             self.status_label.configure(bg=bg)
-            self.status_details.configure(bg=bg)
+            self.status_details.configure(bg=bg, fg=dim)
         except Exception:
             pass
 
@@ -304,6 +304,7 @@ class KioskManager:
         self.style.map("TButton",
                        background=[("active", sel_bg), ("!disabled", entry_bg)],
                        foreground=[("active", "#ffffff")])
+        self.style.configure("TCombobox", fieldbackground=entry_bg, background=entry_bg, foreground=fg)
 
     # ---------- accessibility ----------
     def toggle_accessibility(self):
@@ -325,7 +326,7 @@ class KioskManager:
             btn_pad = (1, 1)
             log_font = ("Consolas", 9)
             focus_width = 1
-            focus_color = ""
+            focus_color = "#1e1e1e" if self.is_dark else "#f0f0f0"
 
         # Scale font sizes
         sizes = {
@@ -534,12 +535,13 @@ class KioskManager:
     def show_enrollment_qr(self, token):
         """Display QR code for tablet enrollment."""
         try:
+            import io
             import qrcode
+            from PIL import ImageTk
         except ImportError:
             self.log_add("")
-            self.log_add("QR code library not installed.")
-            self.log_add(f"Manually enter this token on the tablet:")
-            self.log_add(f"  {token}")
+            self.log_add("QR code / Pillow libraries not installed.")
+            self.log_add("Manually enter the enrollment token you copied from the console on the tablet.")
             self.log_add("")
             self.log_add("During setup, tap the welcome screen 6 times")
             self.log_add("and enter the token when prompted.")
@@ -558,8 +560,6 @@ class KioskManager:
                  font=("Segoe UI", 9), wraplength=300).pack(pady=10)
 
         # Convert PIL image to tkinter-compatible
-        import io
-        from PIL import ImageTk
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         buf.seek(0)

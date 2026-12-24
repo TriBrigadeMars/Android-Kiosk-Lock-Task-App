@@ -33,7 +33,7 @@ def check_bundle(expected_sha256):
         if not Path(filename).resolve().is_relative_to(container.resolve()):
             raise ValueError("Resource resolves outside the frozen bundle: " + filename)
     digest = hashlib.sha256(Path(apk).read_bytes()).hexdigest()
-    if digest != expected_sha256.lower():
+    if digest != expected_sha256.strip().lower():
         raise ValueError("Bundled APK SHA-256 differs from the verified packaging input")
     with zipfile.ZipFile(apk) as archive:
         if archive.testzip() is not None or not {"AndroidManifest.xml", "classes.dex"}.issubset(archive.namelist()):
