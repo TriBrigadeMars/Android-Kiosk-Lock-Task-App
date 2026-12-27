@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Intentionally NO @main attribute — App/main.swift is the entry point so
+// Intentionally NO @main attribute — MacApp/main.swift is the entry point so
 // `--check-bundle` can run headlessly without initializing AppKit/SwiftUI.
 struct KioskManagerApp: App {
     @StateObject private var viewModel = KioskViewModel()

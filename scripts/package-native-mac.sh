@@ -26,11 +26,15 @@ WORK="$(mktemp -d "$ROOT/tmp/package-native.XXXXXXXX")"
 STAGED_APK="$WORK/CU-Denver-Equity-Kiosk.apk"
 cp "$KIOSK_RELEASE_APK" "$STAGED_APK"
 
-# If running inside the upstream repository and not in explicit dev smoke mode,
-# invoke upstream signing and component checks before building.
-if [ "$DEV_APK_MODE" -eq 0 ] && [ -f "$ROOT/../tools/verify-release-apk.sh" ]; then
-    echo "Running upstream release APK verification..."
-    (cd "$ROOT/.." && bash tools/verify-release-apk.sh "$STAGED_APK")
+# Release packaging must verify the staged APK from this repository root.
+# Dev smoke packaging (--dev-apk) skips the production signature gate.
+if [ "$DEV_APK_MODE" -eq 0 ]; then
+    if [ ! -f "$ROOT/tools/verify-release-apk.sh" ]; then
+        echo "ERROR: Missing tools/verify-release-apk.sh" >&2
+        exit 1
+    fi
+    echo "Running release APK verification..."
+    (cd "$ROOT" && bash "$ROOT/tools/verify-release-apk.sh" "$STAGED_APK")
 fi
 
 APK_SHA256="$(shasum -a 256 "$STAGED_APK" | awk '{print $1}')"
@@ -45,12 +49,30 @@ echo "Generating Xcode project..."
 xcodegen generate
 
 echo "Building Release .app via xcodebuild..."
+# Release project settings do not hardcode ad-hoc signing. VM smoke builds may
+# override with KIOSK_CODE_SIGN_IDENTITY=- ; production should set a Developer ID.
+SIGN_IDENTITY="${KIOSK_CODE_SIGN_IDENTITY:-}"
+if [ -z "$SIGN_IDENTITY" ]; then
+    if [ "$DEV_APK_MODE" -eq 1 ]; then
+        echo "VM smoke packaging: KIOSK_CODE_SIGN_IDENTITY unset; using ad-hoc Release signing."
+        SIGN_IDENTITY="-"
+    else
+        echo "ERROR: Set KIOSK_CODE_SIGN_IDENTITY for Release packaging (use '-' only for VM smoke)." >&2
+        exit 1
+    fi
+fi
+SIGN_REQUIRED=YES
+if [ "$SIGN_IDENTITY" = "-" ]; then
+    SIGN_REQUIRED=NO
+fi
 xcodebuild build \
     -project "$ROOT/KioskManagerMacOS.xcodeproj" \
     -scheme KioskManager \
     -configuration Release \
     -destination "platform=macOS" \
-    -derivedDataPath "$WORK/DerivedData"
+    -derivedDataPath "$WORK/DerivedData" \
+    CODE_SIGN_IDENTITY="$SIGN_IDENTITY" \
+    CODE_SIGNING_REQUIRED="$SIGN_REQUIRED"
 
 BUILT_APP="$WORK/DerivedData/Build/Products/Release/$APP_NAME.app"
 [ -d "$BUILT_APP" ] || { echo "ERROR: Built .app missing at $BUILT_APP" >&2; exit 1; }
