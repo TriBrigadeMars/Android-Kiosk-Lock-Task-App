@@ -467,7 +467,11 @@ final class KioskViewModel: ObservableObject {
     }
 
     func confirmFactoryResetStep1(serial: String) {
-        activeAlert = .confirmFactoryResetStep2(serial: serial)
+        // Present the second confirmation after the first alert finishes dismissing.
+        // A single `.alert(item:)` cannot swap cases in the same turn as dismissal.
+        DispatchQueue.main.async {
+            self.activeAlert = .confirmFactoryResetStep2(serial: serial)
+        }
     }
 
     func confirmFactoryResetFinal(serial: String) {
