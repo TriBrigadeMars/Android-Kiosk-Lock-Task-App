@@ -1,0 +1,11 @@
+{
+  "adb_version" : "Android Debug Bridge version 1.0.41\nVersion 37.0.3-16887417\nInstalled as \/var\/folders\/bk\/tfnwp0_s16x7q640h3lzyb940000gn\/T\/kiosk-native-dmg.HCXu8wLo\/CU-Denver-Equity-Kiosk-Manager.app\/Contents\/Resources\/platform-tools\/adb\nRunning on Darwin 25.6.0 (arm64)",
+  "apk_sha256" : "04fa9b9942f52987df5344d1f3dba6f03abbc2d6a1d32301e7347690fc53f6eb",
+  "architecture" : "arm64",
+  "dex_class_count" : 3,
+  "dex_components_verified" : true,
+  "frozen" : true,
+  "platform" : "Version 26.6.2 (Build 25G83)",
+  "resource_root" : "\/private\/var\/folders\/bk\/tfnwp0_s16x7q640h3lzyb940000gn\/T\/kiosk-native-dmg.HCXu8wLo\/CU-Denver-Equity-Kiosk-Manager.app\/Contents\/Resources",
+  "status" : "PASS"
+}
