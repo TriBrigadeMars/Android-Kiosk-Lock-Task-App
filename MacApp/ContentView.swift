@@ -34,52 +34,59 @@ struct ContentView: View {
         }
         .padding(18)
         .preferredColorScheme(viewModel.isDarkMode ? .dark : .light)
-        .alert(item: $viewModel.resultAlert) { item in
-            Alert(
-                title: Text(item.title),
-                message: Text(item.message),
-                dismissButton: .default(Text("OK"))
-            )
-        }
-        .alert("Restore Setup Changes", isPresented: $viewModel.showRestoreConfirm) {
-            Button("Cancel", role: .cancel) {}
-            Button("Restore") {
-                viewModel.confirmRestoreChanges()
+        .alert(item: $viewModel.activeAlert) { alert in
+            switch alert {
+            case .result(let title, let message):
+                return Alert(
+                    title: Text(title),
+                    message: Text(message),
+                    dismissButton: .default(Text("OK"))
+                )
+            case .confirmRestore(let serial):
+                return Alert(
+                    title: Text("Restore Setup Changes"),
+                    message: Text(
+                        "Restore only optional apps changed by this tool on the selected tablet? "
+                        + "Apps already disabled before setup remain disabled."
+                    ),
+                    primaryButton: .default(Text("Restore")) {
+                        viewModel.confirmRestoreChanges(serial: serial)
+                    },
+                    secondaryButton: .cancel(Text("Cancel"))
+                )
+            case .confirmRemoteReset(let serial, let token):
+                return Alert(
+                    title: Text("Factory Reset Required"),
+                    message: Text(
+                        "Tablet \(serial) must be factory reset to enroll in Android Management API.\n\n"
+                        + "This will erase ALL data on the tablet. A QR code will be displayed after reset is requested."
+                    ),
+                    primaryButton: .destructive(Text("Factory Reset & Show QR")) {
+                        viewModel.confirmRemoteResetAndShowQR(serial: serial, token: token)
+                    },
+                    secondaryButton: .cancel(Text("Cancel")) {
+                        viewModel.appendLog("Remote setup cancelled.")
+                    }
+                )
+            case .confirmFactoryResetStep1(let serial):
+                return Alert(
+                    title: Text("Factory Reset"),
+                    message: Text("Permanently erase ALL data on tablet \(serial)? This cannot be undone."),
+                    primaryButton: .destructive(Text("Continue")) {
+                        viewModel.confirmFactoryResetStep1(serial: serial)
+                    },
+                    secondaryButton: .cancel(Text("Cancel"))
+                )
+            case .confirmFactoryResetStep2(let serial):
+                return Alert(
+                    title: Text("Final Warning"),
+                    message: Text("Erase tablet \(serial) now?"),
+                    primaryButton: .destructive(Text("Erase Tablet")) {
+                        viewModel.confirmFactoryResetFinal(serial: serial)
+                    },
+                    secondaryButton: .cancel(Text("Cancel"))
+                )
             }
-        } message: {
-            Text(
-                "Restore only optional apps changed by this tool on the selected tablet? "
-                + "Apps already disabled before setup remain disabled."
-            )
-        }
-        .alert("Factory Reset Required", isPresented: $viewModel.showRemoteResetConfirm) {
-            Button("Cancel", role: .cancel) {
-                viewModel.appendLog("Remote setup cancelled.")
-            }
-            Button("Factory Reset & Show QR", role: .destructive) {
-                viewModel.confirmRemoteResetAndShowQR()
-            }
-        } message: {
-            Text(
-                "Tablet \(viewModel.selectedSerial) must be factory reset to enroll in Android Management API.\n\n"
-                + "This will erase ALL data on the tablet. A QR code will be displayed after reset is requested."
-            )
-        }
-        .alert("Factory Reset", isPresented: $viewModel.showFactoryResetStep1) {
-            Button("Cancel", role: .cancel) {}
-            Button("Continue", role: .destructive) {
-                viewModel.confirmFactoryResetStep1()
-            }
-        } message: {
-            Text("Permanently erase ALL data on tablet \(viewModel.selectedSerial)? This cannot be undone.")
-        }
-        .alert("Final Warning", isPresented: $viewModel.showFactoryResetStep2) {
-            Button("Cancel", role: .cancel) {}
-            Button("Erase Tablet", role: .destructive) {
-                viewModel.confirmFactoryResetFinal()
-            }
-        } message: {
-            Text("Erase tablet \(viewModel.selectedSerial) now?")
         }
         .sheet(item: $viewModel.activeSheet) { sheet in
             switch sheet {
@@ -109,10 +116,10 @@ struct ContentView: View {
             HStack(spacing: 8) {
                 Label("APK: \(viewModel.apkDisplayName)", systemImage: "shippingbox")
                     .font(.system(size: 10 * scale, weight: .medium))
-                if !viewModel.apkVerifiedSummary.isEmpty {
-                    Text("(\(viewModel.apkVerifiedSummary))")
+                if viewModel.apkBadgeState != .checking {
+                    Text("(\(viewModel.apkBadgeState.displayText))")
                         .font(.system(size: 10 * scale, design: .monospaced))
-                        .foregroundColor(viewModel.apkVerifiedSummary.contains("failed") || viewModel.apkVerifiedSummary.contains("missing") ? .red : .secondary)
+                        .foregroundColor(viewModel.apkBadgeState.isError ? .red : .secondary)
                 }
             }
             .padding(.horizontal, 10)

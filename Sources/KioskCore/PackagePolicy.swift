@@ -212,29 +212,16 @@ public enum PackageStateStore {
             throw PackagePolicyError("Could not read package state: \(error.localizedDescription)")
         }
 
-        let raw: Any
+        let state: StateFile
         do {
-            raw = try JSONSerialization.jsonObject(with: data, options: [])
+            state = try JSONDecoder().decode(StateFile.self, from: data)
         } catch {
             throw PackagePolicyError("Could not read package state: \(error.localizedDescription)")
         }
-
-        guard let dict = raw as? [String: Any],
-              let version = dict["version"] as? Int,
-              version == PackagePolicy.stateVersion,
-              let devicesDict = dict["devices"] as? [String: Any] else {
+        guard state.version == PackagePolicy.stateVersion else {
             throw PackagePolicyError("Package state has an unsupported format")
         }
-
-        var devices: [String: DeviceRecord] = [:]
-        for (serial, value) in devicesDict {
-            guard let recordDict = value as? [String: Any],
-                  let packagesDict = recordDict["packages"] as? [String: String] else {
-                throw PackagePolicyError("Package state has an invalid device record")
-            }
-            devices[serial] = DeviceRecord(packages: packagesDict)
-        }
-        return StateFile(version: version, devices: devices)
+        return state
     }
 
     public static func save(_ state: StateFile, to path: URL) throws {

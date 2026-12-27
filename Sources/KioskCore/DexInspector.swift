@@ -122,30 +122,22 @@ public enum DexInspector {
     }
 
     public static func inspectApkDex(apkURL: URL) throws -> ApkInspectionSummary {
-        let rawData = try Data(contentsOf: apkURL)
-        let digest = sha256Hex(of: rawData)
-        let archive = try ZipArchiveReader(data: rawData)
+        try inspectApkDex(data: try Data(contentsOf: apkURL))
+    }
+
+    public static func inspectApkDex(data: Data) throws -> ApkInspectionSummary {
+        let digest = sha256Hex(of: data)
+        let archive = try ZipArchiveReader(data: data)
         try archive.testArchive()
 
         let names = Set(archive.entryNames)
         guard names.contains("AndroidManifest.xml") else {
             throw ApkInspectionError("Bundled APK is incomplete or corrupt: missing AndroidManifest.xml")
         }
-        let dexFiles = archive.entryNames.filter {
-            RegexHelper.fullMatch(#"classes(?:[2-9]|[1-9][0-9]+)?\.dex"#, in: $0) != nil
-        }
-        guard !dexFiles.isEmpty else {
-            throw ApkInspectionError("No DEX files in APK")
-        }
+        let loaded = try loadDexClasses(from: archive)
 
-        var classes = Set<String>()
-        for name in dexFiles {
-            let dexData = try archive.readEntry(named: name)
-            classes.formUnion(try dexClasses(from: dexData))
-        }
-
-        let hasHome = classes.contains(KioskConstants.expectedHomeClass)
-        let hasAdmin = classes.contains(KioskConstants.expectedAdminClass)
+        let hasHome = loaded.classes.contains(KioskConstants.expectedHomeClass)
+        let hasAdmin = loaded.classes.contains(KioskConstants.expectedAdminClass)
         var missing: [String] = []
         if !hasHome { missing.append(KioskConstants.expectedHomeClass) }
         if !hasAdmin { missing.append(KioskConstants.expectedAdminClass) }
@@ -155,11 +147,27 @@ public enum DexInspector {
 
         return ApkInspectionSummary(
             sha256: digest,
-            dexFiles: dexFiles,
-            classCount: classes.count,
+            dexFiles: loaded.files,
+            classCount: loaded.classes.count,
             hasLauncherActivity: hasHome,
             hasDeviceAdminReceiver: hasAdmin
         )
+    }
+
+    /// Canonical DEX extraction: CRC-32 via `testArchive()`, then every `classes*.dex`.
+    private static func loadDexClasses(from archive: ZipArchiveReader) throws -> (files: [String], classes: Set<String>) {
+        try archive.testArchive()
+        let dexFiles = archive.entryNames.filter {
+            RegexHelper.fullMatch(#"classes(?:[2-9]|[1-9][0-9]+)?\.dex"#, in: $0) != nil
+        }
+        guard !dexFiles.isEmpty else {
+            throw ApkInspectionError("No DEX files in APK")
+        }
+        var classes = Set<String>()
+        for name in dexFiles {
+            classes.formUnion(try dexClasses(from: try archive.readEntry(named: name)))
+        }
+        return (dexFiles, classes)
     }
 
     public static func manifestComponents(from xmlTree: String) throws -> [ManifestComponent] {
@@ -235,16 +243,7 @@ public enum DexInspector {
         let components = try manifestComponents(from: result.stdout)
         let rawData = try Data(contentsOf: apkURL)
         let archive = try ZipArchiveReader(data: rawData)
-        let dexFiles = archive.entryNames.filter {
-            RegexHelper.fullMatch(#"classes(?:[2-9]|[1-9][0-9]+)?\.dex"#, in: $0) != nil
-        }
-        guard !dexFiles.isEmpty else {
-            throw ApkInspectionError("No DEX files in APK")
-        }
-        var classes = Set<String>()
-        for name in dexFiles {
-            classes.formUnion(try dexClasses(from: try archive.readEntry(named: name)))
-        }
+        let classes = try loadDexClasses(from: archive).classes
         var missing = components.filter { !classes.contains($0.name) }.map(\.name)
         let homes = components.filter { $0.tag == "activity" && $0.isHome }.map(\.name)
         let receivers = components.filter { $0.tag == "receiver" }.map(\.name)

@@ -9,11 +9,14 @@ import hashlib
 import json
 import os
 import re
-import struct
 import sys
 import time
 import zipfile
 from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "tools"))
+from check_apk_components import dex_classes  # noqa: E402
 
 PACKAGE = "com.example.webkiosk"
 ADMIN = "com.example.webkiosk/.KioskDeviceAdminReceiver"
@@ -74,33 +77,6 @@ def append_ledger(ledger_file: str | None, record: dict) -> None:
     record["ts"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, sort_keys=True) + "\n")
-
-
-def dex_classes(data: bytes) -> set[str]:
-    if len(data) < 112 or not data.startswith(b"dex\n"):
-        raise ValueError("Invalid DEX header")
-    u32 = lambda off: struct.unpack_from("<I", data, off)[0]
-    strings_count, strings_off = u32(56), u32(60)
-    types_count, types_off = u32(64), u32(68)
-    classes_count, classes_off = u32(96), u32(100)
-    result = set()
-    for i in range(classes_count):
-        type_idx = u32(classes_off + i * 32)
-        if type_idx >= types_count:
-            raise ValueError("Invalid class type index")
-        string_idx = u32(types_off + type_idx * 4)
-        if string_idx >= strings_count:
-            raise ValueError("Invalid descriptor index")
-        offset = u32(strings_off + string_idx * 4)
-        for _ in range(5):
-            b = data[offset]
-            offset += 1
-            if not (b & 0x80):
-                break
-        end = data.find(b"\x00", offset)
-        desc = data[offset:end].decode("ascii")
-        result.add(desc[1:-1].replace("/", "."))
-    return result
 
 
 def verify_apk(apk_path: str, expected_sha256: str) -> dict:

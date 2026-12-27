@@ -14,17 +14,92 @@ public struct ResourcePaths: Equatable, Sendable {
     }
 }
 
-public struct BundleCheckReport: Codable, Equatable, Sendable {
-    public let status: String
-    public let resourceRoot: String?
-    public let apkSHA256: String?
-    public let adbVersion: String?
-    public let platform: String?
-    public let architecture: String?
-    public let frozen: Bool?
-    public let dexComponentsVerified: Bool?
-    public let dexClassCount: Int?
-    public let error: String?
+public struct BundleCheckSuccess: Equatable, Sendable {
+    public let resourceRoot: String
+    public let apkSHA256: String
+    public let adbVersion: String
+    public let platform: String
+    public let architecture: String
+    public let frozen: Bool
+    public let dexComponentsVerified: Bool
+    public let dexClassCount: Int
+
+    public init(
+        resourceRoot: String,
+        apkSHA256: String,
+        adbVersion: String,
+        platform: String,
+        architecture: String,
+        frozen: Bool,
+        dexComponentsVerified: Bool,
+        dexClassCount: Int
+    ) {
+        self.resourceRoot = resourceRoot
+        self.apkSHA256 = apkSHA256
+        self.adbVersion = adbVersion
+        self.platform = platform
+        self.architecture = architecture
+        self.frozen = frozen
+        self.dexComponentsVerified = dexComponentsVerified
+        self.dexClassCount = dexClassCount
+    }
+}
+
+public enum BundleCheckReport: Codable, Equatable, Sendable {
+    case pass(BundleCheckSuccess)
+    case fail(String)
+
+    public var status: String {
+        switch self {
+        case .pass: return "PASS"
+        case .fail: return "FAIL"
+        }
+    }
+
+    public var resourceRoot: String? {
+        if case .pass(let success) = self { return success.resourceRoot }
+        return nil
+    }
+
+    public var apkSHA256: String? {
+        if case .pass(let success) = self { return success.apkSHA256 }
+        return nil
+    }
+
+    public var adbVersion: String? {
+        if case .pass(let success) = self { return success.adbVersion }
+        return nil
+    }
+
+    public var platform: String? {
+        if case .pass(let success) = self { return success.platform }
+        return nil
+    }
+
+    public var architecture: String? {
+        if case .pass(let success) = self { return success.architecture }
+        return nil
+    }
+
+    public var frozen: Bool? {
+        if case .pass(let success) = self { return success.frozen }
+        return nil
+    }
+
+    public var dexComponentsVerified: Bool? {
+        if case .pass(let success) = self { return success.dexComponentsVerified }
+        return nil
+    }
+
+    public var dexClassCount: Int? {
+        if case .pass(let success) = self { return success.dexClassCount }
+        return nil
+    }
+
+    public var error: String? {
+        if case .fail(let message) = self { return message }
+        return nil
+    }
 
     enum CodingKeys: String, CodingKey {
         case status
@@ -39,42 +114,54 @@ public struct BundleCheckReport: Codable, Equatable, Sendable {
         case error
     }
 
-    public static func pass(
-        resourceRoot: String,
-        apkSHA256: String,
-        adbVersion: String,
-        dexClassCount: Int
-    ) -> BundleCheckReport {
-        BundleCheckReport(
-            status: "PASS",
-            resourceRoot: resourceRoot,
-            apkSHA256: apkSHA256,
-            adbVersion: adbVersion,
-            platform: ProcessInfo.processInfo.operatingSystemVersionString,
-            architecture: currentArchitecture(),
-            frozen: true,
-            dexComponentsVerified: true,
-            dexClassCount: dexClassCount,
-            error: nil
-        )
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let status = try container.decode(String.self, forKey: .status)
+        switch status {
+        case "PASS":
+            self = .pass(
+                BundleCheckSuccess(
+                    resourceRoot: try container.decode(String.self, forKey: .resourceRoot),
+                    apkSHA256: try container.decode(String.self, forKey: .apkSHA256),
+                    adbVersion: try container.decode(String.self, forKey: .adbVersion),
+                    platform: try container.decode(String.self, forKey: .platform),
+                    architecture: try container.decode(String.self, forKey: .architecture),
+                    frozen: try container.decode(Bool.self, forKey: .frozen),
+                    dexComponentsVerified: try container.decode(Bool.self, forKey: .dexComponentsVerified),
+                    dexClassCount: try container.decode(Int.self, forKey: .dexClassCount)
+                )
+            )
+        case "FAIL":
+            self = .fail(try container.decode(String.self, forKey: .error))
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .status,
+                in: container,
+                debugDescription: "Bundle check status must be PASS or FAIL"
+            )
+        }
     }
 
-    public static func fail(_ message: String) -> BundleCheckReport {
-        BundleCheckReport(
-            status: "FAIL",
-            resourceRoot: nil,
-            apkSHA256: nil,
-            adbVersion: nil,
-            platform: nil,
-            architecture: nil,
-            frozen: nil,
-            dexComponentsVerified: nil,
-            dexClassCount: nil,
-            error: message
-        )
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .pass(let success):
+            try container.encode("PASS", forKey: .status)
+            try container.encode(success.resourceRoot, forKey: .resourceRoot)
+            try container.encode(success.apkSHA256, forKey: .apkSHA256)
+            try container.encode(success.adbVersion, forKey: .adbVersion)
+            try container.encode(success.platform, forKey: .platform)
+            try container.encode(success.architecture, forKey: .architecture)
+            try container.encode(success.frozen, forKey: .frozen)
+            try container.encode(success.dexComponentsVerified, forKey: .dexComponentsVerified)
+            try container.encode(success.dexClassCount, forKey: .dexClassCount)
+        case .fail(let message):
+            try container.encode("FAIL", forKey: .status)
+            try container.encode(message, forKey: .error)
+        }
     }
 
-    private static func currentArchitecture() -> String {
+    static func currentArchitecture() -> String {
         #if arch(arm64)
         return "arm64"
         #elseif arch(x86_64)
@@ -98,41 +185,29 @@ public enum BundleResources {
         allowDebugOverrides: Bool = defaultAllowDebugOverrides
     ) -> ResourcePaths {
         let isBundledApp = bundle.bundleURL.pathExtension == "app"
+        let resourceRoot: URL
+        var adbPath: String
+        var apkPath: String
 
         if isBundledApp {
-            let root = bundle.resourceURL ?? bundle.bundleURL
+            resourceRoot = bundle.resourceURL ?? bundle.bundleURL
                 .appendingPathComponent("Contents", isDirectory: true)
                 .appendingPathComponent("Resources", isDirectory: true)
-            var adbPath = root
+            adbPath = resourceRoot
                 .appendingPathComponent("platform-tools", isDirectory: true)
                 .appendingPathComponent("adb", isDirectory: false)
                 .path
-            var apkPath = root
+            apkPath = resourceRoot
                 .appendingPathComponent(KioskConstants.bundledApkFilename, isDirectory: false)
                 .path
-
-            #if DEBUG
-            if allowDebugOverrides {
-                if let testAdb = environment["KIOSK_TEST_ADB_PATH"], !testAdb.isEmpty {
-                    adbPath = testAdb
-                }
-                if let testApk = environment["KIOSK_TEST_APK_PATH"], !testApk.isEmpty {
-                    apkPath = testApk
-                } else if let releaseApk = environment["KIOSK_RELEASE_APK"], !releaseApk.isEmpty {
-                    apkPath = releaseApk
-                }
-            }
-            #endif
-
-            return ResourcePaths(resourceRoot: root, adbPath: adbPath, apkPath: apkPath, isBundledApp: true)
+        } else {
+            resourceRoot = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+            adbPath = resourceRoot
+                .appendingPathComponent("platform-tools", isDirectory: true)
+                .appendingPathComponent("adb", isDirectory: false)
+                .path
+            apkPath = environment["KIOSK_RELEASE_APK"] ?? ""
         }
-
-        let cwdRoot = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        var adbPath = cwdRoot
-            .appendingPathComponent("platform-tools", isDirectory: true)
-            .appendingPathComponent("adb", isDirectory: false)
-            .path
-        var apkPath = environment["KIOSK_RELEASE_APK"] ?? ""
 
         #if DEBUG
         if allowDebugOverrides {
@@ -141,11 +216,13 @@ public enum BundleResources {
             }
             if let testApk = environment["KIOSK_TEST_APK_PATH"], !testApk.isEmpty {
                 apkPath = testApk
+            } else if isBundledApp, let releaseApk = environment["KIOSK_RELEASE_APK"], !releaseApk.isEmpty {
+                apkPath = releaseApk
             }
         }
         #endif
 
-        return ResourcePaths(resourceRoot: cwdRoot, adbPath: adbPath, apkPath: apkPath, isBundledApp: false)
+        return ResourcePaths(resourceRoot: resourceRoot, adbPath: adbPath, apkPath: apkPath, isBundledApp: isBundledApp)
     }
 
     public static func isPathContained(filePath: String, within containerURL: URL) -> Bool {
@@ -186,12 +263,10 @@ public enum BundleResources {
 
         let apkURL = URL(fileURLWithPath: paths.apkPath)
         let apkData = try Data(contentsOf: apkURL)
-        let actualDigest = DexInspector.sha256Hex(of: apkData)
-        guard actualDigest.caseInsensitiveCompare(expectedSHA256) == .orderedSame else {
+        let dexSummary = try DexInspector.inspectApkDex(data: apkData)
+        guard dexSummary.sha256.caseInsensitiveCompare(expectedSHA256) == .orderedSame else {
             throw BundleResourceError("Bundled APK SHA-256 differs from the verified packaging input")
         }
-
-        let dexSummary = try DexInspector.inspectApkDex(apkURL: apkURL)
 
         // Execute ONLY `adb version` — never start the server or contact a tablet.
         let result = runner.run(executable: paths.adbPath, arguments: ["version"], timeout: 15)
@@ -202,11 +277,17 @@ public enum BundleResources {
             throw BundleResourceError("Bundled ADB did not report its version")
         }
 
-        return BundleCheckReport.pass(
-            resourceRoot: paths.resourceRoot.path,
-            apkSHA256: actualDigest,
-            adbVersion: result.stdout.trimmingCharacters(in: .whitespacesAndNewlines),
-            dexClassCount: dexSummary.classCount
+        return .pass(
+            BundleCheckSuccess(
+                resourceRoot: paths.resourceRoot.path,
+                apkSHA256: dexSummary.sha256,
+                adbVersion: result.stdout.trimmingCharacters(in: .whitespacesAndNewlines),
+                platform: ProcessInfo.processInfo.operatingSystemVersionString,
+                architecture: BundleCheckReport.currentArchitecture(),
+                frozen: true,
+                dexComponentsVerified: true,
+                dexClassCount: dexSummary.classCount
+            )
         )
     }
 
@@ -245,18 +326,24 @@ public enum BundleResources {
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(report) {
-            var out = data
+        do {
+            var out = try encoder.encode(report)
             out.append(0x0A)
             if !reportPath.isEmpty {
                 let reportURL = URL(fileURLWithPath: reportPath)
-                try? FileManager.default.createDirectory(
+                try FileManager.default.createDirectory(
                     at: reportURL.deletingLastPathComponent(),
                     withIntermediateDirectories: true
                 )
-                try? out.write(to: reportURL, options: [.atomic])
+                try out.write(to: reportURL, options: [.atomic])
             }
             FileHandle.standardOutput.write(out)
+        } catch {
+            let message = "Failed to write check-bundle report: \(error.localizedDescription)\n"
+            if let data = message.data(using: .utf8) {
+                FileHandle.standardError.write(data)
+            }
+            return 1
         }
         return report.status == "PASS" ? 0 : 1
     }

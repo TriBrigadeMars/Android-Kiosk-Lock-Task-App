@@ -22,6 +22,12 @@ private final class DataAccumulator: @unchecked Sendable {
     private let lock = NSLock()
     private var storage = Data()
 
+    func append(_ data: Data) {
+        lock.lock()
+        storage.append(data)
+        lock.unlock()
+    }
+
     func set(_ data: Data) {
         lock.lock()
         storage = data
@@ -41,6 +47,12 @@ private final class DataAccumulator: @unchecked Sendable {
 public struct SystemProcessRunner: CommandRunning {
     public init() {}
 
+    private static let ioQueue = DispatchQueue(
+        label: "edu.ucdenver.kiosk.pipe-drain",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+
     public func run(executable: String, arguments: [String], timeout: TimeInterval = 30) -> CommandResult {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
@@ -55,7 +67,11 @@ public struct SystemProcessRunner: CommandRunning {
         let stdoutStore = DataAccumulator()
         let stderrStore = DataAccumulator()
         let drainGroup = DispatchGroup()
-        let queue = DispatchQueue(label: "edu.ucdenver.kiosk.pipe-drain", qos: .userInitiated, attributes: .concurrent)
+        let exitSemaphore = DispatchSemaphore(value: 0)
+
+        process.terminationHandler = { _ in
+            exitSemaphore.signal()
+        }
 
         do {
             try process.run()
@@ -63,23 +79,19 @@ public struct SystemProcessRunner: CommandRunning {
             return CommandResult(stdout: "", stderr: error.localizedDescription, exitCode: 1, timedOut: false)
         }
 
-        // Drain stdout concurrently on a background queue.
         drainGroup.enter()
-        queue.async {
-            let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            stdoutStore.set(data)
+        Self.ioQueue.async {
+            Self.drain(handle: stdoutPipe.fileHandleForReading, into: stdoutStore)
             drainGroup.leave()
         }
 
-        // Drain stderr concurrently on a background queue.
         drainGroup.enter()
-        queue.async {
-            let data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            stderrStore.set(data)
+        Self.ioQueue.async {
+            Self.drain(handle: stderrPipe.fileHandleForReading, into: stderrStore)
             drainGroup.leave()
         }
 
-        let waitResult = drainGroup.wait(timeout: .now() + timeout)
+        let waitResult = exitSemaphore.wait(timeout: .now() + timeout)
         if waitResult == .timedOut {
             if process.isRunning {
                 process.terminate()
@@ -92,6 +104,7 @@ public struct SystemProcessRunner: CommandRunning {
                     kill(pid, SIGKILL)
                 }
             }
+            Self.closeReadHandles(stdoutPipe: stdoutPipe, stderrPipe: stderrPipe)
             _ = drainGroup.wait(timeout: .now() + 0.5)
             return CommandResult(
                 stdout: "",
@@ -101,7 +114,14 @@ public struct SystemProcessRunner: CommandRunning {
             )
         }
 
-        process.waitUntilExit()
+        // Bound the post-exit drain so a grandchild that inherited pipe FDs
+        // (for example `adb fork-server server` on cold startup) cannot stall
+        // a completed command until the original timeout.
+        if drainGroup.wait(timeout: .now() + 0.25) == .timedOut {
+            Self.closeReadHandles(stdoutPipe: stdoutPipe, stderrPipe: stderrPipe)
+            _ = drainGroup.wait(timeout: .now() + 0.25)
+        }
+
         let stdoutText = String(decoding: stdoutStore.get(), as: UTF8.self)
         let stderrText = String(decoding: stderrStore.get(), as: UTF8.self)
         return CommandResult(
@@ -110,5 +130,20 @@ public struct SystemProcessRunner: CommandRunning {
             exitCode: process.terminationStatus,
             timedOut: false
         )
+    }
+
+    private static func drain(handle: FileHandle, into store: DataAccumulator) {
+        while true {
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                break
+            }
+            store.append(chunk)
+        }
+    }
+
+    private static func closeReadHandles(stdoutPipe: Pipe, stderrPipe: Pipe) {
+        try? stdoutPipe.fileHandleForReading.close()
+        try? stderrPipe.fileHandleForReading.close()
     }
 }
