@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import KioskCore
 import SwiftUI
 
 enum StatusKind: Equatable {

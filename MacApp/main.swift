@@ -1,4 +1,5 @@
 import Foundation
+import KioskCore
 import SwiftUI
 
 // Headless bundle verification MUST run before AppKit/SwiftUI starts.
