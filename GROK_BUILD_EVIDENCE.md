@@ -2,7 +2,7 @@
 
 This is a **non-production VM smoke build**. Packaging used `--dev-apk` with a synthetic APK. Physical Lenovo Tab K11 Gen 2 tablets were not available and have not passed acceptance. Do not treat this as production ready.
 
-Post-build review findings F1–F4 were re-verified on this VM after the follow-up commit.
+Post-build review findings F1–F4 remain intact. This pass applied the Thermo-Nuclear code-quality refactor (R1–R8) without changing external behavior.
 
 ## 1. Host toolchain
 
@@ -19,10 +19,10 @@ Post-build review findings F1–F4 were re-verified on this VM after the follow-
 
 | Step | Result |
 | --- | --- |
-| `swift test` | **30 passed, 0 failed** (`BundleAndApkTests` 7, `PackagePolicyTests` 6, `ProvisioningTests` 17) |
+| `swift test` | **31 passed, 0 failed** (`BundleAndApkTests` 7, `PackagePolicyTests` 6, `ProcessRunnerTests` 1, `ProvisioningTests` 17) |
 | `xcodegen generate` | **PASS** |
-| Xcode `KioskCoreTests` | **30 passed, 0 failed** |
-| XCUITest (`scripts/watch-vm-demo.sh --mode uitest`) | **4 passed, 0 failed** |
+| Xcode `KioskCoreTests` | **31 passed, 0 failed** |
+| XCUITest (`xcodebuild test -scheme KioskManager`) | **4 passed, 0 failed** |
 | Relocated `--check-bundle` | **PASS** — `status: PASS`, `frozen: true`, `dex_components_verified: true` |
 | F1 negative test (`package-native-mac.sh` without `--dev-apk`) | **PASS** — invoked `tools/verify-release-apk.sh` and rejected the synthetic APK |
 
@@ -33,7 +33,20 @@ XCUITest cases:
 3. `test03_WatchableViewControlsAndRemoteManagementQR` — passed
 4. `test04_WatchableFactoryResetDoubleConfirmation` — passed
 
-## 3. Review-fix notes
+## 3. Refactor summary (R1–R8)
+
+- R1: `SystemProcessRunner` waits on process exit, drains pipes on a shared concurrent queue, and bounds post-exit drain so inherited grandchild FDs cannot stall a completed command. New `ProcessRunnerTests` covers `/bin/sh -c "sleep 5 & echo done"`.
+- R2: `--check-bundle --report` write failures now exit 1. `BundleCheckReport` is a PASS/FAIL sum type with the same flat JSON wire format. Debug resource overrides are applied once. APK bytes are read and hashed once.
+- R3: ContentView uses one `ActiveAlert` state machine. Destructive confirmations pin the tablet serial. APK banner uses typed `ApkBadgeState`. Fullscreen logging inspects `NSWindow.styleMask`.
+- R4: Device operations return a synchronous `OperationOutcome`. Status, alert, sheet, logs, and `isBusy = false` apply together on the main actor. Progress logs drain in order before the completion line. `refreshDevices()` and device actions share `runExclusiveOperation`.
+- R5: `PackageStateStore.load` uses `JSONDecoder` and still rejects unsupported `package-state.json` versions.
+- R6: `inspectApkDex(data:)` and `verifyApkWithAapt2` share CRC-32-checked DEX extraction.
+- R7: Pure dumpsys parsing lives in `AndroidDiagnosticsParser`. Indent-block scanning and regex compilation are shared. Error structs share `KioskMessageError`.
+- R8: `scripts/fake-adb.py` imports canonical `dex_classes` from `tools/check_apk_components.py`.
+
+Hard invariants preserved: macOS-only targets, `com.apple.security.app-sandbox = false`, `ENABLE_HARDENED_RUNTIME = YES`, F1–F4 packaging/signing/layout fixes, accessibility identifiers, XCUITest alert titles/buttons, and JSON wire formats.
+
+## 4. Review-fix notes
 
 - F1: `scripts/package-native-mac.sh` now runs `$ROOT/tools/verify-release-apk.sh` when `DEV_APK_MODE=0`, and exits 1 if that script is missing.
 - F2: `project.yml` enables hardened runtime, limits ad-hoc signing to Debug, copies staged resources in a post-build phase that fails closed for Release, and adds `KioskCore` / `KioskCoreTests` to the Xcode project and scheme.
@@ -42,7 +55,7 @@ XCUITest cases:
 
 Native GUI files were moved from `app/` to `MacApp/` so they no longer share Android's `app/` directory.
 
-## 4. Artifact paths
+## 5. Artifact paths
 
 - DMG: `dist/CU-Denver-Equity-Kiosk-Manager-Native.dmg`
 - Review bundle: `dist/macos-evidence/REVIEW_BUNDLE.md` (committed copy: `docs/macos-vm-evidence/REVIEW_BUNDLE.md`)
@@ -50,15 +63,15 @@ Native GUI files were moved from `app/` to `MacApp/` so they no longer share And
 - Toolchain/entitlements: `dist/macos-evidence/toolchain.txt` (committed copy: `docs/macos-vm-evidence/toolchain.txt`)
 - F1 negative test: `docs/macos-vm-evidence/f1-negative-test.txt`
 
-## 5. Packaging mode
+## 6. Packaging mode
 
 Packaging used `bash scripts/package-native-mac.sh --dev-apk` with a synthetic APK from `scripts/make-synthetic-apk.py`. This is **non-production smoke packaging**.
 
-Release entitlements on the relocated app include `com.apple.security.app-sandbox` = `false`. Ad-hoc VM signing also recorded `com.apple.security.get-task-allow` = `true`.
+Release entitlements on the relocated app include `com.apple.security.app-sandbox` = `false`. Ad-hoc VM signing also recorded `com.apple.security.get-task-allow` = `true`. Hardened runtime remains enabled in `project.yml`.
 
 The permanently compromised legacy signing certificate was not used.
 
-## 6. F1 negative test — unverified synthetic APK rejected
+## 7. F1 negative test — unverified synthetic APK rejected
 
 The F1 negative test omitted `--dev-apk`. `package-native-mac.sh` invoked `tools/verify-release-apk.sh` and failed closed on the synthetic APK. Packaging did not continue.
 
@@ -73,8 +86,7 @@ Command:
 
 Observed:
 Running release APK verification...
-Exception in thread "main" com.android.apksig.apk.MinSdkVersionException: Failed to determine APK's minimum supported platform version. Use --min-sdk-version to override
-ERROR: APK signature verification failed.
+ERROR: Version code must be an integer from 1 to 2100000000.
 exit status: 1
 
 The packager invoked $ROOT/tools/verify-release-apk.sh from the repository root.
@@ -85,23 +97,23 @@ ERROR: Missing tools/verify-release-apk.sh
 exit status: 1
 ```
 
-## 7. Raw `docs/macos-vm-evidence/relocated-resources.json`
+## 8. Raw `docs/macos-vm-evidence/relocated-resources.json`
 
 ```json
 {
-  "adb_version" : "Android Debug Bridge version 1.0.41\nVersion 37.0.3-16887417\nInstalled as \/var\/folders\/bk\/tfnwp0_s16x7q640h3lzyb940000gn\/T\/kiosk-native-dmg.HCXu8wLo\/CU-Denver-Equity-Kiosk-Manager.app\/Contents\/Resources\/platform-tools\/adb\nRunning on Darwin 25.6.0 (arm64)",
-  "apk_sha256" : "04fa9b9942f52987df5344d1f3dba6f03abbc2d6a1d32301e7347690fc53f6eb",
+  "adb_version" : "Android Debug Bridge version 1.0.41\nVersion 37.0.3-16887417\nInstalled as \/var\/folders\/bk\/tfnwp0_s16x7q640h3lzyb940000gn\/T\/kiosk-native-dmg.GYbq1AN1\/CU-Denver-Equity-Kiosk-Manager.app\/Contents\/Resources\/platform-tools\/adb\nRunning on Darwin 25.6.0 (arm64)",
+  "apk_sha256" : "553fb9ee3b3ead0eb2452c88df0a818ad00fd513c89ba4ad9bdc70eac6153865",
   "architecture" : "arm64",
   "dex_class_count" : 3,
   "dex_components_verified" : true,
   "frozen" : true,
   "platform" : "Version 26.6.2 (Build 25G83)",
-  "resource_root" : "\/private\/var\/folders\/bk\/tfnwp0_s16x7q640h3lzyb940000gn\/T\/kiosk-native-dmg.HCXu8wLo\/CU-Denver-Equity-Kiosk-Manager.app\/Contents\/Resources",
+  "resource_root" : "\/private\/var\/folders\/bk\/tfnwp0_s16x7q640h3lzyb940000gn\/T\/kiosk-native-dmg.GYbq1AN1\/CU-Denver-Equity-Kiosk-Manager.app\/Contents\/Resources",
   "status" : "PASS"
 }
 ```
 
-## 8. Raw `docs/macos-vm-evidence/toolchain.txt`
+## 9. Raw `docs/macos-vm-evidence/toolchain.txt`
 
 ```text
 === PACKAGING MODE ===
@@ -117,21 +129,21 @@ Build version 27B52
 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
 Target: arm64-apple-macosx26.0
 === BINARY ARCH ===
-Non-fat file: /private/var/folders/bk/tfnwp0_s16x7q640h3lzyb940000gn/T/kiosk-native-dmg.HCXu8wLo/CU-Denver-Equity-Kiosk-Manager.app/Contents/MacOS/CU-Denver-Equity-Kiosk-Manager is architecture: arm64
+Non-fat file: /private/var/folders/bk/tfnwp0_s16x7q640h3lzyb940000gn/T/kiosk-native-dmg.GYbq1AN1/CU-Denver-Equity-Kiosk-Manager.app/Contents/MacOS/CU-Denver-Equity-Kiosk-Manager is architecture: arm64
 === ADB ARCH ===
-Architectures in the fat file: /private/var/folders/bk/tfnwp0_s16x7q640h3lzyb940000gn/T/kiosk-native-dmg.HCXu8wLo/CU-Denver-Equity-Kiosk-Manager.app/Contents/Resources/platform-tools/adb are: x86_64 arm64 
+Architectures in the fat file: /private/var/folders/bk/tfnwp0_s16x7q640h3lzyb940000gn/T/kiosk-native-dmg.GYbq1AN1/CU-Denver-Equity-Kiosk-Manager.app/Contents/Resources/platform-tools/adb are: x86_64 arm64 
 === ENTITLEMENTS ===
-Executable=/private/var/folders/bk/tfnwp0_s16x7q640h3lzyb940000gn/T/kiosk-native-dmg.HCXu8wLo/CU-Denver-Equity-Kiosk-Manager.app/Contents/MacOS/CU-Denver-Equity-Kiosk-Manager
+Executable=/private/var/folders/bk/tfnwp0_s16x7q640h3lzyb940000gn/T/kiosk-native-dmg.GYbq1AN1/CU-Denver-Equity-Kiosk-Manager.app/Contents/MacOS/CU-Denver-Equity-Kiosk-Manager
 warning: Specifying ':' in the path is deprecated and will not work in a future release
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>com.apple.security.app-sandbox</key><false/><key>com.apple.security.files.user-selected.read-only</key><true/><key>com.apple.security.get-task-allow</key><true/><key>com.apple.security.network.client</key><true/></dict></plist>
 ```
 
-## 9. Raw `docs/macos-vm-evidence/REVIEW_BUNDLE.md`
+## 10. Raw `docs/macos-vm-evidence/REVIEW_BUNDLE.md`
 
 ```markdown
 # Native macOS Kiosk Manager — Forensic Review Bundle
 
-Generated: 2026-12-27T21:05:25Z
+Generated: 2026-12-27T22:04:45Z
 Host: macOS 26.6.2 (arm64)
 Xcode: Xcode 27.2 Build version 27B52 
 Swift: Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
@@ -141,15 +153,10 @@ Swift: Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
 --- Check /bin/sh or shell invocation in Swift ---
 CLEAN: none found
 --- Check waitUntilExit ordering in ProcessRunner.swift ---
-69:            let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-77:            let data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-104:        process.waitUntilExit()
 --- Check KIOSK_TEST_ references ---
-Sources/KioskCore/BundleResources.swift:116:                if let testAdb = environment["KIOSK_TEST_ADB_PATH"], !testAdb.isEmpty {
-Sources/KioskCore/BundleResources.swift:119:                if let testApk = environment["KIOSK_TEST_APK_PATH"], !testApk.isEmpty {
-Sources/KioskCore/BundleResources.swift:139:            if let testAdb = environment["KIOSK_TEST_ADB_PATH"], !testAdb.isEmpty {
-Sources/KioskCore/BundleResources.swift:142:            if let testApk = environment["KIOSK_TEST_APK_PATH"], !testApk.isEmpty {
-MacApp/KioskViewModel.swift:69:        if let testState = env["KIOSK_TEST_STATE_PATH"], !testState.isEmpty {
+Sources/KioskCore/BundleResources.swift:214:            if let testAdb = environment["KIOSK_TEST_ADB_PATH"], !testAdb.isEmpty {
+Sources/KioskCore/BundleResources.swift:217:            if let testApk = environment["KIOSK_TEST_APK_PATH"], !testApk.isEmpty {
+MacApp/KioskViewModel.swift:154:        if let testState = env["KIOSK_TEST_STATE_PATH"], !testState.isEmpty {
 --- Check compromised legacy cert SHA-256 references ---
 Sources/KioskCore/KioskConstants.swift:36:    public static let compromisedLegacyCertSHA256 = "ccfbb9fe8d73e37df1361975c65dfa84ab1eb7be48fc31c931b6390c83b6d102"
 --- Check App Sandbox entitlement ---
@@ -209,7 +216,7 @@ Sources/kiosk-cli/main.swift:26:              kiosk-cli --check-bundle --expecte
 Sources/kiosk-cli/main.swift:72:                printStderr("Usage: kiosk-cli inspect-apk <APK_PATH> [--aapt2 PATH]")
 Sources/kiosk-cli/main.swift:81:            print("KioskDeviceAdminReceiver present: \(summary.hasDeviceAdminReceiver)")
 Sources/kiosk-cli/main.swift:110:            try ProvisioningEngine.exitKiosk(on: device)
-Sources/KioskCore/ProcessRunner.swift:58:        let queue = DispatchQueue(label: "edu.ucdenver.kiosk.pipe-drain", qos: .userInitiated, attributes: .concurrent)
+Sources/KioskCore/ProcessRunner.swift:51:        label: "edu.ucdenver.kiosk.pipe-drain",
 Sources/KioskCore/KioskConstants.swift:3:public enum KioskConstants {
 Sources/KioskCore/KioskConstants.swift:4:    public static let packageName = "com.example.webkiosk"
 Sources/KioskCore/KioskConstants.swift:5:    public static let adminReceiver = "com.example.webkiosk/.KioskDeviceAdminReceiver"
@@ -222,49 +229,55 @@ Sources/KioskCore/KioskConstants.swift:38:    public static let bundleIdentifier
 Sources/KioskCore/KioskConstants.swift:39:    public static let appProductName = "CU-Denver-Equity-Kiosk-Manager"
 Sources/KioskCore/KioskConstants.swift:40:    public static let bundledApkFilename = "CU-Denver-Equity-Kiosk.apk"
 Sources/KioskCore/KioskConstants.swift:41:    public static let stateDirectoryName = "CU-Denver-Equity-Kiosk"
-Sources/KioskCore/BundleResources.swift:111:                .appendingPathComponent(KioskConstants.bundledApkFilename, isDirectory: false)
+Sources/KioskCore/KioskConstants.swift:47:public protocol KioskMessageError: LocalizedError, Equatable, Sendable {
+Sources/KioskCore/KioskConstants.swift:51:extension KioskMessageError {
+Sources/KioskCore/KioskConstants.swift:55:public struct ProvisioningError: KioskMessageError {
+Sources/KioskCore/KioskConstants.swift:63:public struct PackagePolicyError: KioskMessageError {
+Sources/KioskCore/KioskConstants.swift:71:public struct BundleResourceError: KioskMessageError {
+Sources/KioskCore/KioskConstants.swift:79:public struct ApkInspectionError: KioskMessageError {
+Sources/KioskCore/BundleResources.swift:201:                .appendingPathComponent(KioskConstants.bundledApkFilename, isDirectory: false)
 Sources/KioskCore/PackagePolicy.swift:14:    public static let stateVersion = KioskConstants.stateVersion
 Sources/KioskCore/PackagePolicy.swift:15:    public static let requiredPackages = KioskConstants.requiredPackages
 Sources/KioskCore/PackagePolicy.swift:16:    public static let reviewedOptionalPackages = KioskConstants.reviewedOptionalPackages
 Sources/KioskCore/PackagePolicy.swift:27:            .appendingPathComponent(KioskConstants.stateDirectoryName, isDirectory: true)
 Sources/KioskCore/PackagePolicy.swift:28:            .appendingPathComponent(KioskConstants.stateFilename, isDirectory: false)
-Sources/KioskCore/ProvisioningEngine.swift:80:        let expected = try componentName(KioskConstants.adminReceiver)
-Sources/KioskCore/ProvisioningEngine.swift:82:            throw ProvisioningError("The exact kiosk receiver is not device owner for user 0.")
-Sources/KioskCore/ProvisioningEngine.swift:97:              try componentName(matches[0][1]) == KioskConstants.homeActivity else {
-Sources/KioskCore/ProvisioningEngine.swift:98:            throw ProvisioningError("The kiosk launcher is not the resolved Home activity for user 0.")
-Sources/KioskCore/ProvisioningEngine.swift:148:                if packages == KioskConstants.lockPackages {
-Sources/KioskCore/ProvisioningEngine.swift:175:        if allowed != KioskConstants.lockPackages {
-Sources/KioskCore/ProvisioningEngine.swift:200:                #"\b"# + NSRegularExpression.escapedPattern(for: KioskConstants.packageName) + #"(?:/|\s|\})"#,
-Sources/KioskCore/ProvisioningEngine.swift:203:            throw ProvisioningError("The kiosk package was not found in active locked tasks.")
-Sources/KioskCore/ProvisioningEngine.swift:206:        let escapedHome = NSRegularExpression.escapedPattern(for: KioskConstants.homeActivity)
-Sources/KioskCore/ProvisioningEngine.swift:208:            throw ProvisioningError("The kiosk Home activity is not resumed; unlock the test tablet and retry.")
-Sources/KioskCore/ProvisioningEngine.swift:261:        let missing = KioskConstants.requiredRestrictions.subtracting(enabled).sorted()
-Sources/KioskCore/ProvisioningEngine.swift:307:        let expectedAdmin = try componentName(KioskConstants.adminReceiver)
-Sources/KioskCore/ProvisioningEngine.swift:320:            try device.run(["shell", "dpm", "set-device-owner", "--user", "0", KioskConstants.adminReceiver])
-Sources/KioskCore/ProvisioningEngine.swift:344:        try device.run(["shell", "cmd", "package", "set-home-activity", "--user", "0", KioskConstants.homeActivity])
-Sources/KioskCore/ProvisioningEngine.swift:346:        try device.run(["shell", "am", "start", "-W", "--user", "0", "-n", KioskConstants.homeActivity])
-Sources/KioskCore/ProvisioningEngine.swift:369:    public static func exitKiosk(on device: AdbDevice) throws {
-Sources/KioskCore/ProvisioningEngine.swift:370:        try device.run(["shell", "am", "force-stop", "--user", "0", KioskConstants.packageName])
-Sources/KioskCore/DexInspector.swift:147:        let hasHome = classes.contains(KioskConstants.expectedHomeClass)
-Sources/KioskCore/DexInspector.swift:148:        let hasAdmin = classes.contains(KioskConstants.expectedAdminClass)
-Sources/KioskCore/DexInspector.swift:150:        if !hasHome { missing.append(KioskConstants.expectedHomeClass) }
-Sources/KioskCore/DexInspector.swift:151:        if !hasAdmin { missing.append(KioskConstants.expectedAdminClass) }
-Sources/KioskCore/DexInspector.swift:251:        if !homes.contains(KioskConstants.expectedHomeClass) {
-Sources/KioskCore/DexInspector.swift:252:            missing.append("expected HOME declaration: \(KioskConstants.expectedHomeClass)")
-Sources/KioskCore/DexInspector.swift:254:        if !receivers.contains(KioskConstants.expectedAdminClass) {
-Sources/KioskCore/DexInspector.swift:255:            missing.append("expected receiver declaration: \(KioskConstants.expectedAdminClass)")
+Sources/KioskCore/ProvisioningEngine.swift:51:        let expected = try componentName(KioskConstants.adminReceiver)
+Sources/KioskCore/ProvisioningEngine.swift:53:            throw ProvisioningError("The exact kiosk receiver is not device owner for user 0.")
+Sources/KioskCore/ProvisioningEngine.swift:68:              try componentName(matches[0][1]) == KioskConstants.homeActivity else {
+Sources/KioskCore/ProvisioningEngine.swift:69:            throw ProvisioningError("The kiosk launcher is not the resolved Home activity for user 0.")
+Sources/KioskCore/ProvisioningEngine.swift:125:        let expectedAdmin = try componentName(KioskConstants.adminReceiver)
+Sources/KioskCore/ProvisioningEngine.swift:138:            try device.run(["shell", "dpm", "set-device-owner", "--user", "0", KioskConstants.adminReceiver])
+Sources/KioskCore/ProvisioningEngine.swift:162:        try device.run(["shell", "cmd", "package", "set-home-activity", "--user", "0", KioskConstants.homeActivity])
+Sources/KioskCore/ProvisioningEngine.swift:164:        try device.run(["shell", "am", "start", "-W", "--user", "0", "-n", KioskConstants.homeActivity])
+Sources/KioskCore/ProvisioningEngine.swift:187:    public static func exitKiosk(on device: AdbDevice) throws {
+Sources/KioskCore/ProvisioningEngine.swift:188:        try device.run(["shell", "am", "force-stop", "--user", "0", KioskConstants.packageName])
+Sources/KioskCore/DexInspector.swift:139:        let hasHome = loaded.classes.contains(KioskConstants.expectedHomeClass)
+Sources/KioskCore/DexInspector.swift:140:        let hasAdmin = loaded.classes.contains(KioskConstants.expectedAdminClass)
+Sources/KioskCore/DexInspector.swift:142:        if !hasHome { missing.append(KioskConstants.expectedHomeClass) }
+Sources/KioskCore/DexInspector.swift:143:        if !hasAdmin { missing.append(KioskConstants.expectedAdminClass) }
+Sources/KioskCore/DexInspector.swift:250:        if !homes.contains(KioskConstants.expectedHomeClass) {
+Sources/KioskCore/DexInspector.swift:251:            missing.append("expected HOME declaration: \(KioskConstants.expectedHomeClass)")
+Sources/KioskCore/DexInspector.swift:253:        if !receivers.contains(KioskConstants.expectedAdminClass) {
+Sources/KioskCore/DexInspector.swift:254:            missing.append("expected receiver declaration: \(KioskConstants.expectedAdminClass)")
+Sources/KioskCore/AndroidDiagnosticsParser.swift:92:                if packages == KioskConstants.lockPackages {
+Sources/KioskCore/AndroidDiagnosticsParser.swift:119:        if allowed != KioskConstants.lockPackages {
+Sources/KioskCore/AndroidDiagnosticsParser.swift:144:                #"\b"# + NSRegularExpression.escapedPattern(for: KioskConstants.packageName) + #"(?:/|\s|\})"#,
+Sources/KioskCore/AndroidDiagnosticsParser.swift:147:            throw ProvisioningError("The kiosk package was not found in active locked tasks.")
+Sources/KioskCore/AndroidDiagnosticsParser.swift:150:        let escapedHome = NSRegularExpression.escapedPattern(for: KioskConstants.homeActivity)
+Sources/KioskCore/AndroidDiagnosticsParser.swift:152:            throw ProvisioningError("The kiosk Home activity is not resumed; unlock the test tablet and retry.")
+Sources/KioskCore/AndroidDiagnosticsParser.swift:200:        let missing = KioskConstants.requiredRestrictions.subtracting(enabled).sorted()
 MacApp/RemoteManagementSheets.swift:7:    @ObservedObject var viewModel: KioskViewModel
 MacApp/RemoteManagementSheets.swift:51:    @ObservedObject var viewModel: KioskViewModel
 MacApp/KioskViewModel.swift:3:import KioskCore
-MacApp/KioskViewModel.swift:35:final class KioskViewModel: ObservableObject {
-MacApp/KioskViewModel.swift:222:    func setupKiosk() {
-MacApp/KioskViewModel.swift:240:    func verifyKiosk() {
-MacApp/KioskViewModel.swift:249:                    message: "All kiosk invariants verified on \(device.serial)."
-MacApp/KioskViewModel.swift:256:    func exitKiosk() {
-MacApp/KioskViewModel.swift:258:            try ProvisioningEngine.exitKiosk(on: device)
-MacApp/KioskViewModel.swift:260:                self.statusTitle = "Kiosk exited"
-MacApp/KioskViewModel.swift:264:                    title: "Kiosk Exited",
-MacApp/KioskViewModel.swift:307:        if let url = URL(string: KioskConstants.remoteConsoleURL) {
+MacApp/KioskViewModel.swift:126:final class KioskViewModel: ObservableObject {
+MacApp/KioskViewModel.swift:346:    func setupKiosk() {
+MacApp/KioskViewModel.swift:361:    func verifyKiosk() {
+MacApp/KioskViewModel.swift:368:                    message: "All kiosk invariants verified on \(device.serial)."
+MacApp/KioskViewModel.swift:375:    func exitKiosk() {
+MacApp/KioskViewModel.swift:377:            try ProvisioningEngine.exitKiosk(on: device)
+MacApp/KioskViewModel.swift:379:                status: (title: "Kiosk exited", detail: device.serial, kind: .connected),
+MacApp/KioskViewModel.swift:381:                    title: "Kiosk Exited",
+MacApp/KioskViewModel.swift:424:        if let url = URL(string: KioskConstants.remoteConsoleURL) {
 MacApp/KioskManagerApp.swift:5:struct KioskManagerApp: App {
 MacApp/KioskManagerApp.swift:6:    @StateObject private var viewModel = KioskViewModel()
 MacApp/KioskManagerApp.swift:9:        WindowGroup("CU Denver Equity — Kiosk Manager") {
@@ -272,16 +285,16 @@ MacApp/KioskManagerApp.swift:18:            CommandMenu("Kiosk") {
 MacApp/main.swift:2:import KioskCore
 MacApp/main.swift:11:KioskManagerApp.main()
 MacApp/ContentView.swift:4:    @ObservedObject var viewModel: KioskViewModel
-MacApp/ContentView.swift:100:            Text("CU Denver Equity — Kiosk Manager")
-MacApp/ContentView.swift:181:                viewModel.setupKiosk()
-MacApp/ContentView.swift:183:                Label("Setup Kiosk", systemImage: "lock.fill")
-MacApp/ContentView.swift:189:            .accessibilityIdentifier("setupKioskButton")
-MacApp/ContentView.swift:192:                viewModel.verifyKiosk()
-MacApp/ContentView.swift:198:            .accessibilityIdentifier("verifyKioskButton")
-MacApp/ContentView.swift:201:                viewModel.exitKiosk()
-MacApp/ContentView.swift:203:                Label("Exit Kiosk", systemImage: "lock.open")
-MacApp/ContentView.swift:207:            .accessibilityIdentifier("exitKioskButton")
-MacApp/ContentView.swift:325:        Text("1. Connect Android tablet via USB  2. Select serial & click 'Setup Kiosk'  3. Require 'Setup Complete'")
+MacApp/ContentView.swift:107:            Text("CU Denver Equity — Kiosk Manager")
+MacApp/ContentView.swift:188:                viewModel.setupKiosk()
+MacApp/ContentView.swift:190:                Label("Setup Kiosk", systemImage: "lock.fill")
+MacApp/ContentView.swift:196:            .accessibilityIdentifier("setupKioskButton")
+MacApp/ContentView.swift:199:                viewModel.verifyKiosk()
+MacApp/ContentView.swift:205:            .accessibilityIdentifier("verifyKioskButton")
+MacApp/ContentView.swift:208:                viewModel.exitKiosk()
+MacApp/ContentView.swift:210:                Label("Exit Kiosk", systemImage: "lock.open")
+MacApp/ContentView.swift:214:            .accessibilityIdentifier("exitKioskButton")
+MacApp/ContentView.swift:332:        Text("1. Connect Android tablet via USB  2. Select serial & click 'Setup Kiosk'  3. Require 'Setup Complete'")
 MacApp/Info.plist:8:	<string>CU Denver Equity Kiosk Manager</string>
 MacApp/Info.plist:16:	<string>CU-Denver-Equity-Kiosk-Manager</string>
 MacApp/Info.plist:30:	<string>CU Denver Office of Equity — Android Kiosk Lock Task Manager</string>
@@ -290,21 +303,21 @@ MacApp/Info.plist:30:	<string>CU Denver Office of Equity — Android Kiosk Lock 
 ## 2. SwiftPM Unit Tests (`swift test`)
 ```text
 Building for debugging...
-[1 / 3] KioskCoreTests-product
-Build complete! (0.22 secs)
-Test Suite 'All tests' started at 2026-12-27 13:05:28.806.
-Test Suite 'KioskCoreTests.xctest' started at 2026-12-27 13:05:28.806.
-Test Suite 'BundleAndApkTests' started at 2026-12-27 13:05:28.806.
+[1 / 5]
+Build complete! (0.28 secs)
+Test Suite 'All tests' started at 2026-12-27 14:04:47.566.
+Test Suite 'KioskCoreTests.xctest' started at 2026-12-27 14:04:47.567.
+Test Suite 'BundleAndApkTests' started at 2026-12-27 14:04:47.567.
 Test Case '-[KioskCoreTests.BundleAndApkTests testCheckBundleCLIModeWritesJSONReport]' started.
 {
   "error" : "Bundle verification requires the packaged .app application",
   "status" : "FAIL"
 }
-Test Case '-[KioskCoreTests.BundleAndApkTests testCheckBundleCLIModeWritesJSONReport]' passed (0.002 seconds).
+Test Case '-[KioskCoreTests.BundleAndApkTests testCheckBundleCLIModeWritesJSONReport]' passed (0.003 seconds).
 Test Case '-[KioskCoreTests.BundleAndApkTests testCheckBundleEndToEndAndSymlinkContainment]' started.
-Test Case '-[KioskCoreTests.BundleAndApkTests testCheckBundleEndToEndAndSymlinkContainment]' passed (0.003 seconds).
+Test Case '-[KioskCoreTests.BundleAndApkTests testCheckBundleEndToEndAndSymlinkContainment]' passed (0.004 seconds).
 Test Case '-[KioskCoreTests.BundleAndApkTests testInspectApkCorruptCRC32Fails]' started.
-Test Case '-[KioskCoreTests.BundleAndApkTests testInspectApkCorruptCRC32Fails]' passed (0.000 seconds).
+Test Case '-[KioskCoreTests.BundleAndApkTests testInspectApkCorruptCRC32Fails]' passed (0.001 seconds).
 Test Case '-[KioskCoreTests.BundleAndApkTests testInspectApkMissingRequiredComponentFails]' started.
 Test Case '-[KioskCoreTests.BundleAndApkTests testInspectApkMissingRequiredComponentFails]' passed (0.001 seconds).
 Test Case '-[KioskCoreTests.BundleAndApkTests testInspectValidSyntheticApkPasses]' started.
@@ -313,64 +326,69 @@ Test Case '-[KioskCoreTests.BundleAndApkTests testManifestComponentParsingAndRes
 Test Case '-[KioskCoreTests.BundleAndApkTests testManifestComponentParsingAndResolution]' passed (0.000 seconds).
 Test Case '-[KioskCoreTests.BundleAndApkTests testReleaseModeIgnoresEnvironmentOverrides]' started.
 Test Case '-[KioskCoreTests.BundleAndApkTests testReleaseModeIgnoresEnvironmentOverrides]' passed (0.001 seconds).
-Test Suite 'BundleAndApkTests' passed at 2026-12-27 13:05:28.815.
-	 Executed 7 tests, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
-Test Suite 'PackagePolicyTests' started at 2026-12-27 13:05:28.815.
+Test Suite 'BundleAndApkTests' passed at 2026-12-27 14:04:47.576.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.009 (0.009) seconds
+Test Suite 'PackagePolicyTests' started at 2026-12-27 14:04:47.576.
 Test Case '-[KioskCoreTests.PackagePolicyTests testComponentPackageParsingIgnoresInvalidValues]' started.
 Test Case '-[KioskCoreTests.PackagePolicyTests testComponentPackageParsingIgnoresInvalidValues]' passed (0.000 seconds).
 Test Case '-[KioskCoreTests.PackagePolicyTests testCorruptedStateAndInvalidSerialRejected]' started.
 Test Case '-[KioskCoreTests.PackagePolicyTests testCorruptedStateAndInvalidSerialRejected]' passed (0.001 seconds).
 Test Case '-[KioskCoreTests.PackagePolicyTests testFailedDisableIsNotRecorded]' started.
-Test Case '-[KioskCoreTests.PackagePolicyTests testFailedDisableIsNotRecorded]' passed (0.003 seconds).
+Test Case '-[KioskCoreTests.PackagePolicyTests testFailedDisableIsNotRecorded]' passed (0.002 seconds).
 Test Case '-[KioskCoreTests.PackagePolicyTests testFailedRestoreRemainsRecordedForRetry]' started.
 Test Case '-[KioskCoreTests.PackagePolicyTests testFailedRestoreRemainsRecordedForRetry]' passed (0.001 seconds).
 Test Case '-[KioskCoreTests.PackagePolicyTests testOnlyReviewedOptionalPackagesAreDisabled]' started.
 Test Case '-[KioskCoreTests.PackagePolicyTests testOnlyReviewedOptionalPackagesAreDisabled]' passed (0.001 seconds).
 Test Case '-[KioskCoreTests.PackagePolicyTests testSetupTwiceThenRestoreOnlyUndoesSetupChanges]' started.
 Test Case '-[KioskCoreTests.PackagePolicyTests testSetupTwiceThenRestoreOnlyUndoesSetupChanges]' passed (0.002 seconds).
-Test Suite 'PackagePolicyTests' passed at 2026-12-27 13:05:28.823.
-	 Executed 6 tests, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
-Test Suite 'ProvisioningTests' started at 2026-12-27 13:05:28.823.
+Test Suite 'PackagePolicyTests' passed at 2026-12-27 14:04:47.584.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'ProcessRunnerTests' started at 2026-12-27 14:04:47.584.
+Test Case '-[KioskCoreTests.ProcessRunnerTests testGrandchildInheritedFileDescriptorsDoNotStallCompletedCommand]' started.
+Test Case '-[KioskCoreTests.ProcessRunnerTests testGrandchildInheritedFileDescriptorsDoNotStallCompletedCommand]' passed (0.255 seconds).
+Test Suite 'ProcessRunnerTests' passed at 2026-12-27 14:04:47.838.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.255 (0.255) seconds
+Test Suite 'ProvisioningTests' started at 2026-12-27 14:04:47.838.
 Test Case '-[KioskCoreTests.ProvisioningTests testDeviceStatesAndExplicitSelection]' started.
-Test Case '-[KioskCoreTests.ProvisioningTests testDeviceStatesAndExplicitSelection]' passed (0.001 seconds).
+Test Case '-[KioskCoreTests.ProvisioningTests testDeviceStatesAndExplicitSelection]' passed (0.002 seconds).
 Test Case '-[KioskCoreTests.ProvisioningTests testDisconnectDuringFinalReadStopsImmediately]' started.
-Test Case '-[KioskCoreTests.ProvisioningTests testDisconnectDuringFinalReadStopsImmediately]' passed (0.004 seconds).
+Test Case '-[KioskCoreTests.ProvisioningTests testDisconnectDuringFinalReadStopsImmediately]' passed (0.002 seconds).
 Test Case '-[KioskCoreTests.ProvisioningTests testDiscoveryFailureStopsBeforeDeviceCommands]' started.
 Test Case '-[KioskCoreTests.ProvisioningTests testDiscoveryFailureStopsBeforeDeviceCommands]' passed (0.001 seconds).
 Test Case '-[KioskCoreTests.ProvisioningTests testFailedStepsStopDependentCommands]' started.
-Test Case '-[KioskCoreTests.ProvisioningTests testFailedStepsStopDependentCommands]' passed (0.010 seconds).
+Test Case '-[KioskCoreTests.ProvisioningTests testFailedStepsStopDependentCommands]' passed (0.005 seconds).
 Test Case '-[KioskCoreTests.ProvisioningTests testGenericSuccessDoesNotProveOwnerOrHome]' started.
-Test Case '-[KioskCoreTests.ProvisioningTests testGenericSuccessDoesNotProveOwnerOrHome]' passed (0.003 seconds).
+Test Case '-[KioskCoreTests.ProvisioningTests testGenericSuccessDoesNotProveOwnerOrHome]' passed (0.002 seconds).
 Test Case '-[KioskCoreTests.ProvisioningTests testInstallFailuresNeverUninstallOrEnroll]' started.
-Test Case '-[KioskCoreTests.ProvisioningTests testInstallFailuresNeverUninstallOrEnroll]' passed (0.002 seconds).
+Test Case '-[KioskCoreTests.ProvisioningTests testInstallFailuresNeverUninstallOrEnroll]' passed (0.001 seconds).
 Test Case '-[KioskCoreTests.ProvisioningTests testLockTaskMissingNeverReportsCompletion]' started.
-Test Case '-[KioskCoreTests.ProvisioningTests testLockTaskMissingNeverReportsCompletion]' passed (0.003 seconds).
+Test Case '-[KioskCoreTests.ProvisioningTests testLockTaskMissingNeverReportsCompletion]' passed (0.002 seconds).
 Test Case '-[KioskCoreTests.ProvisioningTests testMalformedAndDuplicateRowsFail]' started.
 Test Case '-[KioskCoreTests.ProvisioningTests testMalformedAndDuplicateRowsFail]' passed (0.001 seconds).
 Test Case '-[KioskCoreTests.ProvisioningTests testMissingApkNeverMutatesDevice]' started.
 Test Case '-[KioskCoreTests.ProvisioningTests testMissingApkNeverMutatesDevice]' passed (0.001 seconds).
 Test Case '-[KioskCoreTests.ProvisioningTests testNoHomeChangeWhenRequiredAppUnavailable]' started.
-Test Case '-[KioskCoreTests.ProvisioningTests testNoHomeChangeWhenRequiredAppUnavailable]' passed (0.003 seconds).
+Test Case '-[KioskCoreTests.ProvisioningTests testNoHomeChangeWhenRequiredAppUnavailable]' passed (0.001 seconds).
 Test Case '-[KioskCoreTests.ProvisioningTests testNonPrimaryUserRejected]' started.
-Test Case '-[KioskCoreTests.ProvisioningTests testNonPrimaryUserRejected]' passed (0.001 seconds).
+Test Case '-[KioskCoreTests.ProvisioningTests testNonPrimaryUserRejected]' passed (0.000 seconds).
 Test Case '-[KioskCoreTests.ProvisioningTests testOtherOwnerStopsBeforeInstall]' started.
 Test Case '-[KioskCoreTests.ProvisioningTests testOtherOwnerStopsBeforeInstall]' passed (0.001 seconds).
 Test Case '-[KioskCoreTests.ProvisioningTests testOwnerParsingExactAndUserScoped]' started.
-Test Case '-[KioskCoreTests.ProvisioningTests testOwnerParsingExactAndUserScoped]' passed (0.001 seconds).
+Test Case '-[KioskCoreTests.ProvisioningTests testOwnerParsingExactAndUserScoped]' passed (0.000 seconds).
 Test Case '-[KioskCoreTests.ProvisioningTests testPolicyAndActualLockTaskRequiredIncludingAndroid16Fallback]' started.
 Test Case '-[KioskCoreTests.ProvisioningTests testPolicyAndActualLockTaskRequiredIncludingAndroid16Fallback]' passed (0.001 seconds).
 Test Case '-[KioskCoreTests.ProvisioningTests testRequiredRestrictionsEffectiveForUserZeroOnly]' started.
 Test Case '-[KioskCoreTests.ProvisioningTests testRequiredRestrictionsEffectiveForUserZeroOnly]' passed (0.001 seconds).
 Test Case '-[KioskCoreTests.ProvisioningTests testSuccessSecondPassAndEveryCommandBound]' started.
-Test Case '-[KioskCoreTests.ProvisioningTests testSuccessSecondPassAndEveryCommandBound]' passed (0.007 seconds).
+Test Case '-[KioskCoreTests.ProvisioningTests testSuccessSecondPassAndEveryCommandBound]' passed (0.002 seconds).
 Test Case '-[KioskCoreTests.ProvisioningTests testTwoTabletIsolation]' started.
-Test Case '-[KioskCoreTests.ProvisioningTests testTwoTabletIsolation]' passed (0.007 seconds).
-Test Suite 'ProvisioningTests' passed at 2026-12-27 13:05:28.870.
-	 Executed 17 tests, with 0 failures (0 unexpected) in 0.046 (0.047) seconds
-Test Suite 'KioskCoreTests.xctest' passed at 2026-12-27 13:05:28.870.
-	 Executed 30 tests, with 0 failures (0 unexpected) in 0.062 (0.064) seconds
-Test Suite 'All tests' passed at 2026-12-27 13:05:28.870.
-	 Executed 30 tests, with 0 failures (0 unexpected) in 0.062 (0.064) seconds
+Test Case '-[KioskCoreTests.ProvisioningTests testTwoTabletIsolation]' passed (0.003 seconds).
+Test Suite 'ProvisioningTests' passed at 2026-12-27 14:04:47.864.
+	 Executed 17 tests, with 0 failures (0 unexpected) in 0.024 (0.025) seconds
+Test Suite 'KioskCoreTests.xctest' passed at 2026-12-27 14:04:47.864.
+	 Executed 31 tests, with 0 failures (0 unexpected) in 0.295 (0.297) seconds
+Test Suite 'All tests' passed at 2026-12-27 14:04:47.864.
+	 Executed 31 tests, with 0 failures (0 unexpected) in 0.295 (0.298) seconds
 ◇ Test run started.
 ↳ Testing Library Version: 2403
 ↳ Target Platform: arm64e-apple-macos14.0
@@ -380,14 +398,14 @@ Test Suite 'All tests' passed at 2026-12-27 13:05:28.870.
 ## 3. Relocated Bundle Check Report
 ```json
 {
-  "adb_version" : "Android Debug Bridge version 1.0.41\nVersion 37.0.3-16887417\nInstalled as \/var\/folders\/bk\/tfnwp0_s16x7q640h3lzyb940000gn\/T\/kiosk-native-dmg.HCXu8wLo\/CU-Denver-Equity-Kiosk-Manager.app\/Contents\/Resources\/platform-tools\/adb\nRunning on Darwin 25.6.0 (arm64)",
-  "apk_sha256" : "04fa9b9942f52987df5344d1f3dba6f03abbc2d6a1d32301e7347690fc53f6eb",
+  "adb_version" : "Android Debug Bridge version 1.0.41\nVersion 37.0.3-16887417\nInstalled as \/var\/folders\/bk\/tfnwp0_s16x7q640h3lzyb940000gn\/T\/kiosk-native-dmg.GYbq1AN1\/CU-Denver-Equity-Kiosk-Manager.app\/Contents\/Resources\/platform-tools\/adb\nRunning on Darwin 25.6.0 (arm64)",
+  "apk_sha256" : "553fb9ee3b3ead0eb2452c88df0a818ad00fd513c89ba4ad9bdc70eac6153865",
   "architecture" : "arm64",
   "dex_class_count" : 3,
   "dex_components_verified" : true,
   "frozen" : true,
   "platform" : "Version 26.6.2 (Build 25G83)",
-  "resource_root" : "\/private\/var\/folders\/bk\/tfnwp0_s16x7q640h3lzyb940000gn\/T\/kiosk-native-dmg.HCXu8wLo\/CU-Denver-Equity-Kiosk-Manager.app\/Contents\/Resources",
+  "resource_root" : "\/private\/var\/folders\/bk\/tfnwp0_s16x7q640h3lzyb940000gn\/T\/kiosk-native-dmg.GYbq1AN1\/CU-Denver-Equity-Kiosk-Manager.app\/Contents\/Resources",
   "status" : "PASS"
 }
 ```
@@ -407,11 +425,11 @@ Build version 27B52
 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
 Target: arm64-apple-macosx26.0
 === BINARY ARCH ===
-Non-fat file: /private/var/folders/bk/tfnwp0_s16x7q640h3lzyb940000gn/T/kiosk-native-dmg.HCXu8wLo/CU-Denver-Equity-Kiosk-Manager.app/Contents/MacOS/CU-Denver-Equity-Kiosk-Manager is architecture: arm64
+Non-fat file: /private/var/folders/bk/tfnwp0_s16x7q640h3lzyb940000gn/T/kiosk-native-dmg.GYbq1AN1/CU-Denver-Equity-Kiosk-Manager.app/Contents/MacOS/CU-Denver-Equity-Kiosk-Manager is architecture: arm64
 === ADB ARCH ===
-Architectures in the fat file: /private/var/folders/bk/tfnwp0_s16x7q640h3lzyb940000gn/T/kiosk-native-dmg.HCXu8wLo/CU-Denver-Equity-Kiosk-Manager.app/Contents/Resources/platform-tools/adb are: x86_64 arm64 
+Architectures in the fat file: /private/var/folders/bk/tfnwp0_s16x7q640h3lzyb940000gn/T/kiosk-native-dmg.GYbq1AN1/CU-Denver-Equity-Kiosk-Manager.app/Contents/Resources/platform-tools/adb are: x86_64 arm64 
 === ENTITLEMENTS ===
-Executable=/private/var/folders/bk/tfnwp0_s16x7q640h3lzyb940000gn/T/kiosk-native-dmg.HCXu8wLo/CU-Denver-Equity-Kiosk-Manager.app/Contents/MacOS/CU-Denver-Equity-Kiosk-Manager
+Executable=/private/var/folders/bk/tfnwp0_s16x7q640h3lzyb940000gn/T/kiosk-native-dmg.GYbq1AN1/CU-Denver-Equity-Kiosk-Manager.app/Contents/MacOS/CU-Denver-Equity-Kiosk-Manager
 warning: Specifying ':' in the path is deprecated and will not work in a future release
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>com.apple.security.app-sandbox</key><false/><key>com.apple.security.files.user-selected.read-only</key><true/><key>com.apple.security.get-task-allow</key><true/><key>com.apple.security.network.client</key><true/></dict></plist>
 ```
